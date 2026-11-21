@@ -6,10 +6,27 @@
 // OpenAI-compatible gateway. https://kenari.id/v1
 const KENARI_API_KEY = process.env.KENARI_API_KEY || '';
 const KENARI_BASE_URL = process.env.KENARI_BASE_URL || 'https://kenari.id/v1';
-const LORE_MODEL = process.env.LORE_MODEL || 'deepseek-v4-1-flash';
+// Measured 2026-11-21 on the real 50-perfume prompt, six runs each:
+//   deepseek-v4-flash        7.7 s median, valid JSON, 3 in-catalogue ids
+//   deepseek-v4-1-flash low    34.5 s median, up to 53 s (writes ~5 k chars of
+//                              reasoning_content before the answer)
+//   deepseek-v4-1-flash none   22.2 s median, up to 45 s
+// The user-facing budget is a few seconds, so the non-reasoning model is the
+// default; set LORE_MODEL to a reasoning model if answer quality matters more
+// than latency, and keep LORE_TIMEOUT_MS above its worst case.
+const LORE_MODEL = process.env.LORE_MODEL || 'deepseek-v4-flash';
 // Kenari exposes reasoning_options low/high/max. Sent as reasoning_effort and
-// retried without if the gateway rejects the field.
-const LORE_REASONING_EFFORT = process.env.LORE_REASONING_EFFORT || 'low';
+// retried without if the gateway rejects the field. 'none' disables it.
+const LORE_REASONING_EFFORT = process.env.LORE_REASONING_EFFORT || '';
+// The model must stop by itself; without a cap a reasoning model can spend the
+// whole budget thinking. 3 k tokens fits three recommendations comfortably.
+const LORE_MAX_TOKENS = parseInt(process.env.LORE_MAX_TOKENS || '3000', 10);
+// Whole-chain budget for one chat turn. 25 s used to cut Kenari off mid-answer
+// and every request degraded to the error string.
+const LORE_TIMEOUT_MS = parseInt(process.env.LORE_TIMEOUT_MS || '75000', 10);
+// A body rejection comes back in milliseconds. Only pay for one retry when the
+// first attempt failed fast; retrying a timeout just doubles the wait.
+const RETRY_WINDOW_MS = 5000;
 
 // ── Groq (fallback) ──
 // Note: the old default llama-3.3-70b-versatile was shut down 2026-08-16.
@@ -22,8 +39,13 @@ const GROQ_WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 // ── Hugging Face Inference API (final fallback) ──
 const HF_TOKEN = process.env.HF_TOKEN || '';
 const HF_API_URL = 'https://router.huggingface.co/v1/chat/completions';
-const HF_CHAT_MODEL = 'Qwen/Qwen2.5-7B-Instruct-1M';
-const HF_VISION_MODEL = 'meta-llama/Llama-3.2-11B-Vision-Instruct';
+// The old defaults (Qwen/Qwen2.5-7B-Instruct-1M and Llama-3.2-11B-Vision) are
+// no longer served by any provider on the router: every call returned
+// "model_not_supported", so the last link of the chain was dead on arrival.
+// These two are listed for this account as of 2026-11-21. Note that the account
+// still needs Inference Provider credits; without them the router answers 402.
+const HF_CHAT_MODEL = process.env.HF_CHAT_MODEL || 'meta-llama/Llama-3.1-8B-Instruct';
+const HF_VISION_MODEL = process.env.HF_VISION_MODEL || 'Qwen/Qwen3-VL-8B-Instruct';
 const HF_WHISPER_URL = 'https://api-inference.huggingface.co/models/openai/whisper-large-v3';
 
 export interface LLMMessage {
@@ -33,14 +55,16 @@ export interface LLMMessage {
 
 // ── Shared OpenAI-compatible response reader ──
 // Tolerates both a normal JSON body and an SSE stream (some gateways stream by
-// default). Prefers `content`; falls back to `reasoning_content` for reasoning
-// models that may return the answer there.
+// default). Returns `content` only: `reasoning_content` is the model thinking
+// out loud, and treating it as the answer is how the app ended up showing prose
+// instead of the JSON the parser expects. A null `content` is a failed attempt,
+// not a reply.
 async function readChatCompletion(res: Response, timeout: number): Promise<string | null> {
   const ctype = res.headers.get('content-type') || '';
   if (!ctype.includes('text/event-stream')) {
     const data = await res.json() as any;
     const msg = data?.choices?.[0]?.message;
-    return msg?.content || msg?.reasoning_content || null;
+    return msg?.content || null;
   }
 
   // SSE: accumulate content deltas across `data:` frames, stop at [DONE].
@@ -49,7 +73,6 @@ async function readChatCompletion(res: Response, timeout: number): Promise<strin
   const decoder = new TextDecoder();
   let buffer = '';
   let content = '';
-  let reasoning = '';
   const deadline = Date.now() + timeout;
 
   while (Date.now() < deadline) {
@@ -64,16 +87,23 @@ async function readChatCompletion(res: Response, timeout: number): Promise<strin
       const payload = line.slice(5).trim();
       if (payload === '[DONE]') {
         await reader.cancel();
-        return content || reasoning || null;
+        return content || null;
       }
       try {
         const delta = JSON.parse(payload)?.choices?.[0]?.delta;
         if (delta?.content) content += delta.content;
-        if (delta?.reasoning_content) reasoning += delta.reasoning_content;
       } catch { /* ignore malformed frame */ }
     }
   }
-  return content || reasoning || null;
+  return content || null;
+}
+
+interface ChatAttempt {
+  text: string | null;
+  /** True when the request was rejected quickly (bad body), not slow/timeout. */
+  rejectedFast: boolean;
+  /** True when the failure may be transient: timeout, reset, 5xx, 429. */
+  transient: boolean;
 }
 
 async function postChat(
@@ -82,7 +112,8 @@ async function postChat(
   body: Record<string, unknown>,
   timeout: number,
   label: string
-): Promise<string | null> {
+): Promise<ChatAttempt> {
+  const started = Date.now();
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -95,57 +126,93 @@ async function postChat(
     });
     if (!res.ok) {
       console.error(`[${label}] HTTP ${res.status}: ${await res.text()}`);
-      return null;
+      return {
+        text: null,
+        rejectedFast: Date.now() - started < RETRY_WINDOW_MS,
+        transient: res.status >= 500 || res.status === 429,
+      };
     }
-    return readChatCompletion(res, timeout);
+    return { text: await readChatCompletion(res, timeout), rejectedFast: false, transient: false };
   } catch (err) {
-    console.error(`[${label}] Error:`, err);
-    return null;
+    const name = (err as Error)?.name || '';
+    // A timeout or a dropped connection is worth exactly one fresh attempt: the
+    // gateway sometimes stalls on a request it answers normally a second later.
+    console.error(`[${label}] ${name || 'Error'}:`, (err as Error)?.message || err);
+    return { text: null, rejectedFast: false, transient: true };
   }
 }
+
+/** A stall longer than this is retried rather than waited out. */
+const ATTEMPT_MS = 30_000;
+const MIN_RETRY_MS = 10_000;
 
 async function callKenari(messages: unknown[], timeout: number, maxTokens?: number): Promise<string | null> {
   if (!KENARI_API_KEY) return null;
   const url = `${KENARI_BASE_URL.replace(/\/+$/, '')}/chat/completions`;
 
-  const base: Record<string, unknown> = { model: LORE_MODEL, messages };
-  if (maxTokens) base.max_tokens = maxTokens;
-  base.reasoning_effort = LORE_REASONING_EFFORT;
+  const tokens = maxTokens ?? LORE_MAX_TOKENS;
+  const body: Record<string, unknown> = { model: LORE_MODEL, messages };
+  if (tokens) body.max_tokens = tokens;
+  if (LORE_REASONING_EFFORT) body.reasoning_effort = LORE_REASONING_EFFORT;
 
-  let out = await postChat(url, KENARI_API_KEY, base, timeout, 'KENARI');
-  if (out === null && LORE_REASONING_EFFORT) {
+  const started = Date.now();
+  const remaining = () => Math.max(0, timeout - (Date.now() - started));
+
+  const first = await postChat(url, KENARI_API_KEY, body, Math.min(timeout, ATTEMPT_MS), 'KENARI');
+  if (first.text !== null) return first.text;
+
+  if (LORE_REASONING_EFFORT && first.rejectedFast) {
     // Gateway rejected the body (e.g. reasoning_effort unsupported). Retry minimal.
     console.warn('[KENARI] retrying without reasoning_effort');
     const retry: Record<string, unknown> = { model: LORE_MODEL, messages };
-    if (maxTokens) retry.max_tokens = maxTokens;
-    out = await postChat(url, KENARI_API_KEY, retry, timeout, 'KENARI');
+    if (tokens) retry.max_tokens = tokens;
+    const budget = remaining();
+    if (budget < MIN_RETRY_MS) return null;
+    return (await postChat(url, KENARI_API_KEY, retry, budget, 'KENARI')).text;
   }
-  return out;
+
+  if (first.transient) {
+    const budget = remaining();
+    if (budget < MIN_RETRY_MS) return null;
+    console.warn(`[KENARI] retrying after a stall (${Math.round(budget / 1000)}s left)`);
+    return (await postChat(url, KENARI_API_KEY, body, budget, 'KENARI')).text;
+  }
+
+  return null;
 }
 
 async function callGroq(messages: unknown[], timeout: number): Promise<string | null> {
   if (!GROQ_API_KEY) return null;
-  return postChat(GROQ_API_URL, GROQ_API_KEY, { model: GROQ_MODEL, messages }, timeout, 'GROQ');
+  const body = { model: GROQ_MODEL, messages, max_tokens: LORE_MAX_TOKENS };
+  return (await postChat(GROQ_API_URL, GROQ_API_KEY, body, timeout, 'GROQ')).text;
 }
 
 async function callHF(messages: unknown[], model: string, timeout: number): Promise<string | null> {
   if (!HF_TOKEN) return null;
-  return postChat(HF_API_URL, HF_TOKEN, { model, messages }, timeout, 'HF');
+  const body = { model, messages, max_tokens: LORE_MAX_TOKENS };
+  return (await postChat(HF_API_URL, HF_TOKEN, body, timeout, 'HF')).text;
 }
 
-export async function callLLM(messages: LLMMessage[], timeout = 25000): Promise<string | null> {
+export async function callLLM(messages: LLMMessage[], timeout = LORE_TIMEOUT_MS): Promise<string | null> {
+  // One deadline for the whole chain. Without it each provider got the full
+  // budget and a dead gateway could hold the request for minutes.
+  const deadline = Date.now() + timeout;
+  const left = () => Math.max(0, deadline - Date.now());
+
   // 1) Kenari (primary)
   const kenari = await callKenari(messages, timeout);
   if (kenari) return kenari;
 
   // 2) Groq (fallback)
   console.warn('[LLM] Kenari unavailable, falling back to Groq');
-  const groq = await callGroq(messages, timeout);
+  if (left() < MIN_RETRY_MS) return null;
+  const groq = await callGroq(messages, left());
   if (groq) return groq;
 
   // 3) Hugging Face (final fallback)
   console.warn('[LLM] Groq unavailable, falling back to HF Inference API');
-  return callHF(messages, HF_CHAT_MODEL, timeout);
+  if (left() < MIN_RETRY_MS) return null;
+  return callHF(messages, HF_CHAT_MODEL, left());
 }
 
 export async function transcribeAudio(audioBuffer: ArrayBuffer, mimeType: string, timeout = 30000): Promise<string | null> {

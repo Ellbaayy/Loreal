@@ -1,5 +1,8 @@
 import { Hono } from 'hono';
 import { serveStatic } from 'hono/bun';
+import { compress } from 'hono/compress';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import chat from './routes/chat';
 import shop from './routes/shop';
 import admin from './routes/admin';
@@ -11,6 +14,55 @@ const app = new Hono();
 const CORS_ORIGIN = (process.env.CORS_ORIGIN || '').trim();
 const MAX_BODY = 12 * 1024 * 1024; // multipart: images and audio
 const MAX_JSON = 256 * 1024; // chat payloads are text
+
+// ── Compression ─────────────────────────────────────────────────────
+// Only for API responses, which are small JSON bodies. The two HTML pages are
+// handled below: streaming a 414 KB gzipped page through `compress()` on a
+// small container was measured at ~5 KB/s, so those are compressed once at boot
+// with the native zlib binding instead.
+app.use(compress());
+
+// ── Static HTML, read and compressed once ───────────────────────────
+// The two pages never change while the process runs. `serveStatic` set neither
+// ETag nor Cache-Control, so every visit re-downloaded all 633 KB of index.html
+// (the artwork is inlined as base64 data URLs). Now each page carries a strong
+// ETag per encoding and a pre-built gzip body.
+type Page = { html: Buffer; gzip: Uint8Array; etag: string; etagGzip: string };
+
+function loadPage(rel: string): Page {
+  const html = readFileSync(new URL(rel, import.meta.url));
+  const hash = createHash('sha1').update(html).digest('base64url');
+  return {
+    html,
+    gzip: Bun.gzipSync(html),
+    etag: '"' + hash + '"',
+    etagGzip: '"' + hash + '-gz"',
+  };
+}
+const PAGE_INDEX = loadPage('../index.html');
+const PAGE_ADMIN = loadPage('../admin/index.html');
+
+function servePage(c: any, page: Page) {
+  const acceptsGzip = (c.req.header('accept-encoding') || '').includes('gzip');
+  const etag = acceptsGzip ? page.etagGzip : page.etag;
+  const inm = c.req.header('if-none-match') || '';
+
+  c.header('ETag', etag);
+  c.header('Content-Type', 'text/html; charset=UTF-8');
+  c.header('Cache-Control', 'public, max-age=0, must-revalidate');
+  // The body varies with Accept-Encoding; without this a shared cache can hand
+  // the gzipped body to a client that never asked for it.
+  c.header('Vary', 'Accept-Encoding');
+  if (inm.split(',').some((tag: string) => tag.trim() === etag)) {
+    return c.body(null, 304);
+  }
+  if (acceptsGzip) {
+    c.header('Content-Encoding', 'gzip');
+    return c.body(page.gzip);
+  }
+  return c.body(page.html);
+}
+
 
 // ── Security headers ────────────────────────────────────────────────
 // No CSP: both pages rely on inline event handlers and the Tailwind CDN, so a
@@ -88,11 +140,17 @@ app.route('/api', admin);
 // ── Static files ────────────────────────────────────────────────────
 // Explicit allowlist. A catch-all `serveStatic({ root: '.' })` served .env,
 // .git/config, src/ and the SQL files to anyone who asked.
-app.get('/', serveStatic({ path: './index.html' }));
-app.get('/index.html', serveStatic({ path: './index.html' }));
-app.get('/admin', serveStatic({ path: './admin/index.html' }));
-app.get('/admin/', serveStatic({ path: './admin/index.html' }));
-app.get('/admin/index.html', serveStatic({ path: './admin/index.html' }));
+app.get('/', (c) => servePage(c, PAGE_INDEX));
+app.get('/index.html', (c) => servePage(c, PAGE_INDEX));
+app.get('/admin', (c) => servePage(c, PAGE_ADMIN));
+app.get('/admin/', (c) => servePage(c, PAGE_ADMIN));
+app.get('/admin/index.html', (c) => servePage(c, PAGE_ADMIN));
+
+// Uploads are content-addressed by timestamp and never edited in place.
+app.use('/uploads/*', async (c, next) => {
+  c.header('Cache-Control', 'public, max-age=3600');
+  await next();
+});
 app.use('/uploads/*', serveStatic({ root: './' }));
 
 app.notFound((c) => {

@@ -206,10 +206,53 @@ All variables are read from the environment; `.env` is loaded by Bun.
 | `ADMIN_PASSWORD` | `***REMOVED***` | admin password; also keys the signed tokens |
 | `CORS_ORIGIN` | same-origin | comma-separated allowlist for cross-origin API use |
 | `KENARI_API_KEY` | — | primary provider |
+| `LORE_MODEL` | `deepseek-v4-flash` | primary model |
+| `LORE_REASONING_EFFORT` | empty | `low`/`high`/`max`/`none`; empty omits the field |
+| `LORE_MAX_TOKENS` | `3000` | cap on generated tokens |
+| `LORE_TIMEOUT_MS` | `75000` | per-turn budget for the provider chain |
 | `GROQ_API_KEY` | — | fallback chat + Whisper |
 | `HF_TOKEN` | — | final fallback chat/vision |
 | `GITHUB_MEDIA_TOKEN` | — | uploads; empty disables them |
 | `MEDIA_REPO` `MEDIA_BRANCH` `MEDIA_CDN_BASE` | `Ellbaayy/lore-ai-media` `main` | media target |
+
+### Latency and model choice
+
+The system prompt carries the whole 50-perfume catalogue, so the model has to
+emit three recommendations with reasons in one reply. Measured against Kenari on
+that exact prompt (six runs each, 2026-11-21):
+
+| Model | Median | Worst | Output |
+|---|---|---|---|
+| `deepseek-v4-flash` | 7.7 s | 9.0 s | valid JSON, 3 in-catalogue ids |
+| `deepseek-v4-1-flash`, `reasoning_effort=none` | 22.2 s | 45.3 s | valid, but 3× slower |
+| `deepseek-v4-1-flash`, `reasoning_effort=low` (old default) | 34.5 s | 53.5 s | valid, but 5× slower |
+
+The reasoning models write thousands of characters of `reasoning_content`
+before the answer, which is why the old 25 s timeout cut them off and every
+request degraded to the generic error text. `deepseek-v4-flash` is the default;
+a reasoning model is still usable through `LORE_MODEL` as long as
+`LORE_TIMEOUT_MS` covers its worst case.
+
+Three things keep one bad attempt from becoming a failed turn:
+
+- `reasoning_content` is never treated as the answer. When the model returns
+  `content: null` with only reasoning, that attempt counts as failed instead of
+  surfacing prose to a parser that expects JSON.
+- A stalled attempt is capped at 30 s and retried once inside the same
+  `LORE_TIMEOUT_MS` budget. The gateway occasionally hangs on a request it
+  answers normally a second later.
+- A reply that is not the required JSON is asked for once more, quoting the bad
+  reply and restating the format. The fallback text is only returned when both
+  attempts fail.
+
+### Static page delivery
+
+`index.html` is 633 kB because the artwork is inlined as base64 data URLs. Both
+pages are read and gzipped once at boot, then served with `Content-Encoding:
+gzip`, a `Content-Length`, an `ETag` per encoding and `Cache-Control:
+max-age=0, must-revalidate`, so a repeat visit is a 304. They deliberately
+bypass the streaming `compress()` middleware: on the Space that body came
+through at roughly 5 kB/s, while the pre-built buffer is served whole.
 
 ## Project structure
 

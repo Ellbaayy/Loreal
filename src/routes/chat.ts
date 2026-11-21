@@ -244,6 +244,38 @@ function detectLang(text: string): 'id' | 'en' {
   return 'en';
 }
 
+const ERROR_TEXT = 'I encountered an issue. Please try again or rephrase your request.';
+
+/**
+ * One model call, plus one repair attempt when the reply is not the JSON the
+ * parser needs. deepseek-v4-flash sometimes returns null content (everything
+ * went to reasoning_content) or answers in prose; quoting the bad reply back
+ * and asking again fixes it far more often than it fails twice.
+ */
+async function askModel(
+  systemPrompt: string,
+  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+  db: Perfume[],
+) {
+  const first = await callLLM([{ role: 'system', content: systemPrompt }, ...messages]);
+  const parsed = parseAi(first, db, ERROR_TEXT);
+  if (parsed.text !== ERROR_TEXT || !first) return parsed;
+
+  console.warn('[CHAT] reply was not the required JSON; asking once more');
+  const repair = await callLLM([
+    { role: 'system', content: systemPrompt },
+    ...messages,
+    { role: 'assistant', content: first.slice(0, 4000) },
+    {
+      role: 'user',
+      content:
+        'That reply was not the JSON object the rules require. Reply again with ONLY the JSON object: no prose, no markdown, no code fence.',
+    },
+  ]);
+  const second = parseAi(repair, db, ERROR_TEXT);
+  return second.text === ERROR_TEXT ? parsed : second;
+}
+
 chat.post('/chat', async (c) => {
   const body = await c.req.json<{ messages?: unknown; session_id?: unknown }>();
   const messages = sanitizeMessages(body?.messages);
@@ -313,8 +345,7 @@ Keep "text" under 2 sentences. Be luxurious, concise, and conversational.`;
       i === messages.length - 1 && m.role === 'user' ? langInstruction + ' ' + m.content : m.content,
   }));
 
-  const raw = await callLLM([{ role: 'system', content: systemPrompt }, ...llmMessages]);
-  const parsed = parseAi(raw, db, 'I encountered an issue. Please try again or rephrase your request.');
+  const parsed = await askModel(systemPrompt, llmMessages, db);
   if (parsed.ready && parsed.recommendations.length === 0) {
     parsed.recommendations = fallbackRecommendations(db);
   }
@@ -371,11 +402,7 @@ RULES:
 {"text": "Brief transition...", "ready": true, "recommendations": [{"id": ID, "reason": "3-4 sentences explaining the match", "detailed_analysis": "2-3 sentences breaking down notes & fit", "who_is_it_for": "1 sentence", "popularity_score": 0-10, "niche_score": 0-10, "projection": "Soft/Medium/Strong", "odor_safe": true/false, "odor_safe_reason": "Short reason"}]}
 6. Keep "text" under 2 sentences. Be luxurious, concise, and conversational.`;
 
-  const raw = await callLLM([
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: transcript },
-  ]);
-  const parsed = parseAi(raw, db, '');
+  const parsed = await askModel(systemPrompt, [{ role: 'user', content: transcript }], db);
   if (parsed.ready && parsed.recommendations.length === 0) {
     parsed.recommendations = fallbackRecommendations(db);
   }
@@ -445,11 +472,7 @@ RULES:
 {"text": "Brief transition...", "ready": true, "recommendations": [{"id": ID, "reason": "3-4 sentences explaining the match", "detailed_analysis": "2-3 sentences breaking down notes & fit", "who_is_it_for": "1 sentence", "popularity_score": 0-10, "niche_score": 0-10, "projection": "Soft/Medium/Strong", "odor_safe": true/false, "odor_safe_reason": "Short reason"}]}
 6. Keep "text" under 2 sentences. Be luxurious, concise, and conversational.`;
 
-  const raw = await callLLM([
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: userContent },
-  ]);
-  const parsed = parseAi(raw, db, '');
+  const parsed = await askModel(systemPrompt, [{ role: 'user', content: userContent }], db);
   if (parsed.ready && parsed.recommendations.length === 0) {
     parsed.recommendations = fallbackRecommendations(db);
   }
