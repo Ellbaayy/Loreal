@@ -420,14 +420,14 @@ body[data-screen="preference-form"] #nav{display:none}
   position:absolute;inset:0;
   background-image:var(--shot-a);
   background-size:cover;background-position:center;
-  filter:brightness(.5) saturate(1.08);
+  filter:brightness(.7) saturate(1.16);
   animation:hpan 32s ease-in-out infinite alternate;
 }
 #form-grad{
   position:absolute;inset:0;
   background:
-    linear-gradient(90deg, rgba(9,7,15,.96) 0%, rgba(9,7,15,.9) 14%, rgba(9,7,15,.52) 32%, rgba(9,7,15,.44) 50%, rgba(9,7,15,.64) 74%, rgba(9,7,15,.93) 100%),
-    linear-gradient(180deg, rgba(9,7,15,.72) 0%, transparent 20%, transparent 76%, rgba(9,7,15,.72) 100%);
+    linear-gradient(90deg, rgba(9,7,15,.58) 0%, rgba(9,7,15,.26) 24%, rgba(9,7,15,.1) 44%, rgba(9,7,15,.12) 62%, rgba(9,7,15,.3) 82%, rgba(9,7,15,.5) 100%),
+    linear-gradient(180deg, rgba(9,7,15,.4) 0%, transparent 18%, transparent 82%, rgba(9,7,15,.4) 100%);
 }
 .form-body{
   position:relative;z-index:10;
@@ -845,8 +845,8 @@ transform-origin:center center;
   width:260px;flex-shrink:0;
   height:100dvh;height:100vh;
   display:flex;flex-direction:column;
-  background:linear-gradient(180deg, rgba(8,6,14,.84), rgba(8,6,14,.7));
-  backdrop-filter:blur(16px);
+  background:linear-gradient(180deg, rgba(8,6,14,.34), rgba(8,6,14,.24));
+  backdrop-filter:blur(12px);
   border-right:1px solid rgba(255,255,255,.07);
   overflow:hidden;
   transition:width .3s ease, opacity .3s ease;
@@ -1000,8 +1000,8 @@ transform-origin:center center;
   overflow-y:auto;scrollbar-width:none;
   gap:16px;
   border-left:1px solid rgba(255,255,255,.07);
-  background:linear-gradient(180deg, rgba(8,6,14,.46), rgba(8,6,14,.66));
-  backdrop-filter:blur(16px);
+  background:linear-gradient(180deg, rgba(8,6,14,.2), rgba(8,6,14,.34));
+  backdrop-filter:blur(10px);
   animation:sfade .7s ease .15s both;
 }
 .side-panel::-webkit-scrollbar{display:none}
@@ -1019,10 +1019,10 @@ transform-origin:center center;
 .panel-top .p-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.34)}
 .panel-top .p-sep{width:1px;height:28px;background:rgba(255,255,255,.16)}
 .panel-card{
-  border:1px solid rgba(255,255,255,.1);
+  border:1px solid rgba(255,255,255,.12);
   border-radius:20px;
-  background:rgba(255,255,255,.035);
-  backdrop-filter:blur(12px);
+  background:rgba(13,16,23,.42);
+  backdrop-filter:blur(16px);
   padding:18px;
   flex-shrink:0;
 }
