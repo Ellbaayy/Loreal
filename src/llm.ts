@@ -28,6 +28,14 @@ const LORE_TIMEOUT_MS = parseInt(process.env.LORE_TIMEOUT_MS || '75000', 10);
 // first attempt failed fast; retrying a timeout just doubles the wait.
 const RETRY_WINDOW_MS = 5000;
 
+// Order of the chat providers. Kenari is fastest from Indonesia; from a
+// Hugging Face Space (US egress) it can need 60-100 s for this prompt, so the
+// Space sets LORE_PROVIDER_ORDER=groq,kenari,hf instead.
+const LORE_PROVIDER_ORDER = (process.env.LORE_PROVIDER_ORDER || 'kenari,groq,hf')
+  .split(',')
+  .map((p) => p.trim().toLowerCase())
+  .filter((p) => p === 'kenari' || p === 'groq' || p === 'hf');
+
 // ── Groq (fallback) ──
 // Note: the old default llama-3.3-70b-versatile was shut down 2026-08-16.
 // openai/gpt-oss-120b is live as of 2026-09.
@@ -143,7 +151,7 @@ async function postChat(
 }
 
 /** A stall longer than this is retried rather than waited out. */
-const ATTEMPT_MS = 30_000;
+const ATTEMPT_MS = parseInt(process.env.LORE_ATTEMPT_MS || '30000', 10);
 const MIN_RETRY_MS = 10_000;
 
 async function callKenari(messages: unknown[], timeout: number, maxTokens?: number): Promise<string | null> {
@@ -199,20 +207,20 @@ export async function callLLM(messages: LLMMessage[], timeout = LORE_TIMEOUT_MS)
   const deadline = Date.now() + timeout;
   const left = () => Math.max(0, deadline - Date.now());
 
-  // 1) Kenari (primary)
-  const kenari = await callKenari(messages, timeout);
-  if (kenari) return kenari;
-
-  // 2) Groq (fallback)
-  console.warn('[LLM] Kenari unavailable, falling back to Groq');
-  if (left() < MIN_RETRY_MS) return null;
-  const groq = await callGroq(messages, left());
-  if (groq) return groq;
-
-  // 3) Hugging Face (final fallback)
-  console.warn('[LLM] Groq unavailable, falling back to HF Inference API');
-  if (left() < MIN_RETRY_MS) return null;
-  return callHF(messages, HF_CHAT_MODEL, left());
+  for (const provider of LORE_PROVIDER_ORDER) {
+    if (left() < MIN_RETRY_MS) break;
+    let out: string | null = null;
+    if (provider === 'kenari') {
+      out = await callKenari(messages, left());
+    } else if (provider === 'groq') {
+      out = await callGroq(messages, left());
+    } else {
+      out = await callHF(messages, HF_CHAT_MODEL, left());
+    }
+    if (out) return out;
+    console.warn(`[LLM] ${provider} unavailable, trying the next provider`);
+  }
+  return null;
 }
 
 export async function transcribeAudio(audioBuffer: ArrayBuffer, mimeType: string, timeout = 30000): Promise<string | null> {
