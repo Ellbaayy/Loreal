@@ -9,6 +9,14 @@
 set -uo pipefail
 
 BASE=${1:-http://127.0.0.1:7860}
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# The admin password is a secret: read it from the environment or .env, never
+# from a literal in this script.
+if [ -z "${ADMIN_PASSWORD:-}" ] && [ -f "$ROOT_DIR/.env" ]; then
+  set -a
+  . "$ROOT_DIR/.env"
+  set +a
+fi
 PASS=0
 FAIL=0
 
@@ -37,20 +45,24 @@ chk "unknown api route" 404 "$(code "$BASE/api/nope")"
 chk "bad JSON body" 400 "$(code -X POST "$BASE/api/chat" -H 'Content-Type: application/json' -d '{bad')"
 chk "non-numeric session id" 404 "$(code "$BASE/api/sessions/abc/messages")"
 chk "admin without token" 401 "$(code "$BASE/api/admin/perfumes")"
-chk "admin with password as token" 401 "$(code -H 'Authorization: Bearer ***REMOVED***' "$BASE/api/admin/perfumes")"
+chk "admin with password as token" 401 "$(code -H "Authorization: Bearer ${ADMIN_PASSWORD:-none}" "$BASE/api/admin/perfumes")"
 
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT
 printf 'not an image' > "$TMP"
 chk "non-image upload" 415 "$(code -X POST "$BASE/api/chat/with-image" -F "image=@$TMP")"
 
-TOKEN=$(curl -s -X POST "$BASE/api/admin/login" -H 'Content-Type: application/json' \
-  -d "{\"password\":\"${ADMIN_PASSWORD:-***REMOVED***}\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-if [ -n "$TOKEN" ]; then
-  chk "admin with signed token" 200 "$(code -H "Authorization: Bearer $TOKEN" "$BASE/api/admin/perfumes")"
+if [ -z "${ADMIN_PASSWORD:-}" ]; then
+  echo "SKIP  admin login (ADMIN_PASSWORD not set; the panel is disabled by design)"
 else
-  FAIL=$((FAIL + 1))
-  echo "FAIL  admin login returned no token"
+  TOKEN=$(curl -s -X POST "$BASE/api/admin/login" -H 'Content-Type: application/json' \
+    -d "{\"password\":\"${ADMIN_PASSWORD}\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  if [ -n "$TOKEN" ]; then
+    chk "admin with signed token" 200 "$(code -H "Authorization: Bearer $TOKEN" "$BASE/api/admin/perfumes")"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL  admin login returned no token"
+  fi
 fi
 
 echo "---"

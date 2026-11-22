@@ -122,7 +122,7 @@ bun run src/index.ts          # http://localhost:7860
 
 Open <http://localhost:7860> for the app and
 <http://localhost:7860/admin/> for the panel (password from `ADMIN_PASSWORD`,
-default `***REMOVED***` — change it before exposing the app).
+password from `ADMIN_PASSWORD`; there is no default, see [Admin access](#admin-access)).
 
 `scripts/db.sh` also provides `stop`, `status`, `reset` (drop + reload) and
 `cli` (mysql shell). It probes the server with `mariadb-admin` because XAMPP's
@@ -193,6 +193,24 @@ process memory, so they reset on restart and are per instance; and
 `ADMIN_PASSWORD` must be set in production (the built-in default is logged as a
 warning at startup).
 
+## Admin access
+
+`/admin/` is a password gate, not an account system: one shared password, and
+the API hands back an HMAC-signed bearer token valid for 12 hours.
+
+- There is **no default password**. `ADMIN_PASSWORD` must be at least 12
+  characters; when it is missing or shorter, every `/api/admin/*` route answers
+  `503` and the panel stays shut. This repository is public, so a built-in
+  default would be a published password — the live panel accepted one until
+  this rule existed.
+- The password itself is never used as the token. Tokens are
+  `expiry.HMAC-SHA256(expiry, password)`, compared in constant time, so a leaked
+  token dies after 12 hours and rotating `ADMIN_PASSWORD` invalidates every
+  outstanding token at once.
+- Login is rate-limited to 5 attempts per minute per IP.
+- Generate one with `openssl rand -hex 16` and keep it in the environment
+  (`.env` locally, Space secrets in production), never in the repository.
+
 ## Configuration
 
 All variables are read from the environment; `.env` is loaded by Bun.
@@ -203,7 +221,7 @@ All variables are read from the environment; `.env` is loaded by Bun.
 | `DB_HOST` `DB_PORT` `DB_NAME` | `127.0.0.1` `3306` `lore_ai_db` | database target |
 | `DB_USER` `DB_PASSWORD` | `root` / empty | XAMPP defaults |
 | `DB_SSL` | `false` | TLS for managed MySQL |
-| `ADMIN_PASSWORD` | `***REMOVED***` | admin password; also keys the signed tokens |
+| `ADMIN_PASSWORD` | — | admin password (12+ chars); also keys the signed tokens. Unset ⇒ admin disabled |
 | `CORS_ORIGIN` | same-origin | comma-separated allowlist for cross-origin API use |
 | `KENARI_API_KEY` | — | primary provider |
 | `LORE_MODEL` | `deepseek-v4-flash` | primary model |

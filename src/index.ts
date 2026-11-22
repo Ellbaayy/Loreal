@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import chat from './routes/chat';
 import shop from './routes/shop';
-import admin from './routes/admin';
+import admin, { ADMIN_ENABLED } from './routes/admin';
 import { clientKey, hit } from './ratelimit';
 import { ensureSchema } from './db';
 
@@ -133,6 +133,16 @@ app.use('/api/shop-info', async (c, next) => {
   await next();
 });
 
+// ── Admin gate ──────────────────────────────────────────────────────
+// Checked here rather than inside the router: the mount path is explicit, and a
+// disabled panel fails closed for every /api/admin route at once.
+app.use('/api/admin/*', async (c, next) => {
+  if (!ADMIN_ENABLED) {
+    return c.json({ error: 'Admin is disabled: ADMIN_PASSWORD is not configured' }, 503);
+  }
+  await next();
+});
+
 app.route('/api', chat);
 app.route('/api', shop);
 app.route('/api', admin);
@@ -142,9 +152,10 @@ app.route('/api', admin);
 // .git/config, src/ and the SQL files to anyone who asked.
 app.get('/', (c) => servePage(c, PAGE_INDEX));
 app.get('/index.html', (c) => servePage(c, PAGE_INDEX));
-app.get('/admin', (c) => servePage(c, PAGE_ADMIN));
-app.get('/admin/', (c) => servePage(c, PAGE_ADMIN));
-app.get('/admin/index.html', (c) => servePage(c, PAGE_ADMIN));
+const adminPage = (c: any) => (ADMIN_ENABLED ? servePage(c, PAGE_ADMIN) : c.text('Not found', 404));
+app.get('/admin', adminPage);
+app.get('/admin/', adminPage);
+app.get('/admin/index.html', adminPage);
 
 // Uploads are content-addressed by timestamp and never edited in place.
 app.use('/uploads/*', async (c, next) => {

@@ -6,13 +6,23 @@ import type { Perfume } from '../types';
 
 const admin = new Hono();
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '***REMOVED***';
+// No built-in fallback. The repository is public, so any default password would
+// be a published password — the live panel accepted one until this check
+// existed. Without a real secret every admin route answers 503 and the panel
+// stays shut, which fails closed instead of open.
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+const ADMIN_MIN_LENGTH = 12;
+export const ADMIN_ENABLED = ADMIN_PASSWORD.length >= ADMIN_MIN_LENGTH;
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_IMAGE = 5 * 1024 * 1024;
 
-if (!process.env.ADMIN_PASSWORD) {
-  console.warn('[ADMIN] ADMIN_PASSWORD is not set; using the built-in default. Set it before exposing this app.');
+if (!ADMIN_ENABLED) {
+  console.error(
+    `[ADMIN] ADMIN_PASSWORD is missing or shorter than ${ADMIN_MIN_LENGTH} characters. ` +
+      'Every /api/admin route will answer 503 until it is set to a real secret.',
+  );
 }
+
 
 // ── Tokens ──────────────────────────────────────────────────────────
 // The bearer token is an HMAC over its own expiry, keyed by the password, so
