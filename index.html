@@ -419,15 +419,15 @@ body[data-screen="preference-form"] #nav{display:none}
 #form-photo{
   position:absolute;inset:0;
   background-image:var(--shot-a);
-  background-size:145% auto;background-position:62% 58%;
-  filter:brightness(.86) saturate(1.14);
+  background-size:200% auto;background-position:90% 60%;
+  filter:brightness(.72) saturate(1.06);
   animation:hpan 32s ease-in-out infinite alternate;
 }
 #form-grad{
   position:absolute;inset:0;
   background:
-    linear-gradient(90deg, rgba(9,7,15,.58) 0%, rgba(9,7,15,.26) 24%, rgba(9,7,15,.1) 44%, rgba(9,7,15,.12) 62%, rgba(9,7,15,.3) 82%, rgba(9,7,15,.5) 100%),
-    linear-gradient(180deg, rgba(9,7,15,.66) 0%, rgba(9,7,15,.3) 14%, transparent 32%, transparent 84%, rgba(9,7,15,.5) 100%);
+    linear-gradient(90deg, rgba(9,7,15,.16) 0%, rgba(9,7,15,.1) 26%, rgba(9,7,15,.35) 46%, rgba(9,7,15,.2) 66%, rgba(9,7,15,.3) 86%, rgba(9,7,15,.38) 100%),
+    linear-gradient(180deg, rgba(9,7,15,.88) 0%, rgba(9,7,15,.6) 14%, transparent 34%, transparent 84%, rgba(9,7,15,.4) 100%);
 }
 .form-body{
   position:relative;z-index:10;
@@ -845,8 +845,8 @@ transform-origin:center center;
   width:260px;flex-shrink:0;
   height:100dvh;height:100vh;
   display:flex;flex-direction:column;
-  background:linear-gradient(180deg, rgba(8,6,14,.34), rgba(8,6,14,.24));
-  backdrop-filter:blur(12px);
+  background:linear-gradient(180deg, rgba(10,8,16,.62), rgba(10,8,16,.52));
+  backdrop-filter:blur(4px) saturate(1.15);
   border-right:1px solid rgba(255,255,255,.07);
   overflow:hidden;
   transition:width .3s ease, opacity .3s ease;
@@ -1000,8 +1000,8 @@ transform-origin:center center;
   overflow-y:auto;scrollbar-width:none;
   gap:16px;
   border-left:1px solid rgba(255,255,255,.07);
-  background:linear-gradient(180deg, rgba(8,6,14,.2), rgba(8,6,14,.34));
-  backdrop-filter:blur(10px);
+  background:linear-gradient(180deg, rgba(10,8,16,.14), rgba(10,8,16,.2));
+  backdrop-filter:blur(16px) saturate(1.12);
   animation:sfade .7s ease .15s both;
 }
 .side-panel::-webkit-scrollbar{display:none}
@@ -1019,10 +1019,10 @@ transform-origin:center center;
 .panel-top .p-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.34)}
 .panel-top .p-sep{width:1px;height:28px;background:rgba(255,255,255,.16)}
 .panel-card{
-  border:1px solid rgba(255,255,255,.12);
+  border:1px solid rgba(255,255,255,.14);
   border-radius:20px;
-  background:rgba(13,16,23,.42);
-  backdrop-filter:blur(16px);
+  background:rgba(255,255,255,.055);
+  backdrop-filter:blur(18px) saturate(1.1);
   padding:18px;
   flex-shrink:0;
 }
@@ -1050,10 +1050,10 @@ transform-origin:center center;
 }
 .scat-btn{
   position:relative;overflow:hidden;
-  border:1px solid rgba(255,255,255,.1);
+  border:1px solid rgba(255,255,255,.14);
   border-radius:14px;
   padding:14px 30px 15px 14px;
-  background:rgba(255,255,255,.045);
+  background:rgba(255,255,255,.06);
   cursor:pointer;text-align:left;
   transition:border-color .3s, background .3s, transform .25s;
   display:flex;flex-direction:column;gap:5px;
@@ -1082,10 +1082,10 @@ transform-origin:center center;
 .rec-cards{display:flex;flex-direction:column;gap:10px}
 .rec-card{
   display:flex;gap:14px;align-items:center;
-  border:1px solid rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.13);
   border-radius:16px;
   padding:14px;
-  background:rgba(255,255,255,.03);
+  background:rgba(255,255,255,.05);
   cursor:pointer;
   transition:border-color .3s, background .3s, transform .28s;
   position:relative;overflow:hidden;
@@ -1179,8 +1179,11 @@ transform-origin:center center;
   font-size:.88rem;line-height:1.6;font-weight:400;
 }
 .msg.ai .msg-bubble{
-  background:rgba(255,255,255,.06);border:1px solid var(--rim);
+  background:linear-gradient(160deg, rgba(255,255,255,.11), rgba(255,255,255,.05));
+  border:1px solid rgba(255,255,255,.18);
+  backdrop-filter:blur(16px) saturate(1.1);
   color:var(--mist);border-bottom-left-radius:4px;
+  box-shadow:0 14px 34px rgba(0,0,0,.14);
 }
 .msg.user .msg-bubble{
   background:var(--rose);color:#fff;border-bottom-right-radius:4px;
@@ -1470,7 +1473,7 @@ transform-origin:center center;
           <path d="M9.3 10.2C7.6 9.2 5.9 8.9 4.3 9.4c.6 2.3 2 4.1 4 5.1"/>
           <path d="M14.7 10.2c1.7-1 3.4-1.3 5-.8-.6 2.3-2 4.1-4 5.1"/>
           <path d="M4.5 16.5c2.4 2 5 3 7.5 3s5.1-1 7.5-3"/>
-        </svg>L'ORE-AI
+        </svg>LORE·AI
       </div>
       <div class="hist-top">
         <button class="hist-pill" onclick="toggleHistSidebar()" title="Toggle history">
@@ -1577,8 +1580,8 @@ transform-origin:center center;
         </div>
       </div>
 
-      <!-- Trending -->
-      <div class="panel-card">
+      <!-- Trending: hidden to match the reference layout (R17) -->
+      <div class="panel-card" id="trending-panel" style="display:none">
         <div class="panel-head">
           <span class="ph-title">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5c.6 4.6 2.4 7.4 7 8-4.6.6-6.4 3.4-7 8-.6-4.6-2.4-7.4-7-8 4.6-.6 6.4-3.4 7-8z"/></svg>
